@@ -1,19 +1,18 @@
 // bun calibration/calibrateGameDifficulty.ts
-// Run one instance at a time. Re-run the command to resume.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+// Run one instance at a time.
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { SUDOKU_GAME_DIFFICULTIES } from "../../package/V4/Types";
-import { collectPuzzles, deriveThresholds, readCheckpoint, ScoredPuzzle } from "./difficultyCalibration";
+import { collectPuzzles, deriveThresholds, ScoredPuzzle } from "./difficultyCalibration";
 
 const PUZZLES_PER_WORKER_BATCH = 128;
 
 /**
- * Loads and deduplicates the Clearinghouse puzzle corpus, then resumes from a
- * matching checkpoint if one exists. Workers score the remaining puzzles with
- * V4 defaults, and each completed group of batches is saved in puzzle order.
+ * Deduplicates the corpus and scores every puzzle with V4 defaults on each run.
+ * Workers process batches in parallel and return results in puzzle order.
  * The script reports failures and uses the successful scores to generate nine
  * approximately equal difficulty bands, package thresholds, and a summary.
  */
@@ -40,17 +39,13 @@ async function main(): Promise<void> {
     uniquePuzzles: puzzles.size,
   };
   mkdirSync(output, { recursive: true });
-  const checkpoint = join(output, "scores.jsonl");
-  const records: ScoredPuzzle[] = existsSync(checkpoint)
-    ? readCheckpoint(readFileSync(checkpoint, "utf8"), context, puzzles) : [];
-  if (!existsSync(checkpoint)) writeFileSync(checkpoint, JSON.stringify(context) + "\n");
+  const records: ScoredPuzzle[] = [];
   const started = Date.now();
-  const resumed = records.length;
-  console.log(`Scoring ${puzzles.size} unique puzzles; resuming at ${resumed}.`);
+  console.log(`Scoring ${puzzles.size} unique puzzles.`);
   const workers = Array.from({ length: 6 }, () => new Worker(join(__dirname, "difficultyCalibrationWorker.ts")));
   const entries = [...puzzles];
   try {
-    for (let offset = resumed; offset < entries.length; offset += workers.length * PUZZLES_PER_WORKER_BATCH) {
+    for (let offset = 0; offset < entries.length; offset += workers.length * PUZZLES_PER_WORKER_BATCH) {
       const batches = await Promise.all(workers.map((worker, index) => new Promise<ScoredPuzzle[]>((resolveBatch, reject) => {
         const onError = (error: Error) => { worker.off("message", onMessage); reject(error); };
         const onMessage = (rows: ScoredPuzzle[]) => { worker.off("error", onError); resolveBatch(rows); };
@@ -58,9 +53,7 @@ async function main(): Promise<void> {
         worker.once("message", onMessage);
         worker.postMessage(entries.slice(offset + index * PUZZLES_PER_WORKER_BATCH, offset + (index + 1) * PUZZLES_PER_WORKER_BATCH));
       })));
-      const rows = batches.flat();
-      appendFileSync(checkpoint, rows.map((row) => JSON.stringify(row) + "\n").join(""));
-      records.push(...rows);
+      records.push(...batches.flat());
       console.log(`${records.length}/${puzzles.size}; ${((Date.now() - started) / 1000).toFixed(1)}s this run`);
     }
   } finally {
@@ -68,6 +61,8 @@ async function main(): Promise<void> {
     // No work remains here; request termination and write the report synchronously.
     for (const worker of workers) void worker.terminate();
   }
+  const scores = records.map((row) => JSON.stringify(row)).join("\n");
+  writeFileSync(join(output, "scores.jsonl"), scores + "\n");
   const successes = records.filter((row): row is ScoredPuzzle & { score: number } => "score" in row);
   const failures = records.filter((row) => "error" in row);
   writeFileSync(join(output, "failures.json"), JSON.stringify(failures, null, 2) + "\n");

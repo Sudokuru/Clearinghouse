@@ -61,23 +61,3 @@ export function deriveThresholds(scores: readonly number[]): number[] {
   if (new Set(thresholds).size !== 8) throw new Error("Tied populations prevent eight distinct boundaries.");
   return thresholds;
 }
-
-/** Require exact context and a valid ordered prefix before resuming. */
-export function readCheckpoint(text: string, context: unknown, puzzles: Map<string, string[]>): ScoredPuzzle[] {
-  const lines = text.split("\n");
-  if (lines.pop() !== "") throw new Error("Incomplete checkpoint line; restore the last complete line before resuming.");
-  if (JSON.stringify(JSON.parse(lines.shift()!)) !== JSON.stringify(context)) {
-    throw new Error("Checkpoint calibration context differs. Move game-difficulty-results aside and rerun calibration.");
-  }
-  const entries = [...puzzles];
-  return lines.map((line, index) => {
-    const row = JSON.parse(line) as ScoredPuzzle;
-    const entry = entries[index];
-    if (!entry || row.puzzle !== entry[0] || JSON.stringify(row.sources) !== JSON.stringify(entry[1]) ||
-      !("score" in row ? Number.isSafeInteger(row.score) && !("error" in row) :
-        typeof row.error === "string" && typeof row.message === "string")) {
-      throw new Error(`Invalid checkpoint row ${index + 2}.`);
-    }
-    return row;
-  });
-}

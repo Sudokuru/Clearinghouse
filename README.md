@@ -165,6 +165,6 @@ From Clearinghouse, run:
 bun calibration/calibrateGameDifficulty.ts
 ```
 
-The command writes scores and generated thresholds to `game-difficulty-results/`. The local `game-difficulty-results/summary.json` records the results and the package revision used for the run. See the [calibration instructions](calibration/README.md) for resuming a run and updating the package thresholds.
+The command writes scores and generated thresholds to `game-difficulty-results/`. The local `game-difficulty-results/summary.json` records the results and the package revision used for the run. See the [calibration instructions](calibration/README.md) for running calibration and updating the package thresholds.
 
 The sibling checkout is temporary. Once Sudokuru V4.0 is published and Clearinghouse is updated to use it, calibration can import the scorer from the published dependency.
