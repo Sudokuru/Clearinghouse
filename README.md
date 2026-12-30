@@ -145,3 +145,8 @@ Notes:
 # Future
 - [ ] consider using testcontainers to simplify testing setup and to isolate test redis from script redis. Bun / testcontainers compatibility is currently broken here: https://github.com/oven-sh/bun/discussions/21953
 - [ ] install prettier or alternative so we don't battle between windows and linux line endings.
+- [ ] Fully integrate Sudokuru V4 once puzzle and drill generation are ready. Migrate ingestion and Redis workers to V4, regenerate stored puzzle and drill data, and use the calibrated V4 labels in reports and exports.
+
+## V4 difficulty calibration
+
+Run `bun calibration/calibrateGameDifficulty.ts` to score the corpus and generate the V4 package thresholds. See the [calibration report and instructions](calibration/README.md).

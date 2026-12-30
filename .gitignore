@@ -3,3 +3,5 @@ exports.ts
 *.log
 exported_drills/
 exported_puzzles_by_difficulty/
+
+game-difficulty-results/
