@@ -5,3 +5,5 @@ exported_drills/
 exported_puzzles_by_difficulty/
 
 game-difficulty-results/
+
+/calibration/game-difficulty-calibration.json
