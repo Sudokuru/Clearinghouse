@@ -4,11 +4,20 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
+import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import { SUDOKU_GAME_DIFFICULTIES } from "../../package/V4/Types";
 import { collectPuzzles, deriveThresholds, ScoredPuzzle } from "./difficultyCalibration";
 
+const WORKER_COUNT = 6;
 const PUZZLES_PER_WORKER_BATCH = 128;
+
+const packageDir = resolve(__dirname, "../../package");
+const clearinghouse = resolve(__dirname, "..");
+const output = join(clearinghouse, "game-difficulty-results");
+
+type Input = { name: string; text: string };
+type PuzzleEntry = [puzzle: string, sources: string[]];
 
 /**
  * Deduplicates the corpus and scores every puzzle with V4 defaults on each run.
@@ -17,60 +26,69 @@ const PUZZLES_PER_WORKER_BATCH = 128;
  * approximately equal difficulty bands, package thresholds, and a summary.
  */
 async function main(): Promise<void> {
-  const packageDir = resolve(__dirname, "../../package");
-  const clearinghouse = resolve(__dirname, "..");
-  const output = join(clearinghouse, "game-difficulty-results");
-  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-  const inputs = ["puzzles1.txt", "puzzles2.txt", "puzzles3.txt"].map((name) => ({
+  const inputs = loadPuzzleFiles();
+  const puzzles = collectPuzzles(inputs);
+  const context = buildCalibrationContext(inputs, puzzles.size);
+  const records = await scorePuzzles([...puzzles]);
+  writeResults(records, context);
+}
+
+function loadPuzzleFiles(): Input[] {
+  return ["puzzles1.txt", "puzzles2.txt", "puzzles3.txt"].map((name) => ({
     name, text: readFileSync(join(clearinghouse, "data/unsolved", name), "utf8"),
   }));
-  const puzzles = collectPuzzles(inputs);
+}
+
+function buildCalibrationContext(inputs: Input[], uniquePuzzles: number) {
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
   // Include all engine source files; labels do not affect raw scores.
   const sources = readdirSync(join(packageDir, "V4"))
     .filter((name) => name.endsWith(".ts") && !["gameDifficulty.ts", "gameDifficultyThresholds.ts"].includes(name))
     .sort().map((name) => ({ name, sha256: hash(readFileSync(join(packageDir, "V4", name), "utf8")) }));
-  const context = {
+  return {
     format: 1,
     scorerRevision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: packageDir, encoding: "utf8" }).trim(),
     sources,
     calibrationSha256: hash(readFileSync(join(__dirname, "difficultyCalibration.ts"), "utf8")),
     options: "getRawDifficulty defaults, captured by source hashes",
     inputs: inputs.map(({ name, text }) => ({ name, sha256: hash(text) })),
-    uniquePuzzles: puzzles.size,
+    uniquePuzzles,
   };
-  mkdirSync(output, { recursive: true });
+}
+
+async function scoreBatch(worker: Worker, batch: PuzzleEntry[]): Promise<ScoredPuzzle[]> {
+  const reply = once(worker, "message");
+  worker.postMessage(batch);
+  const [rows] = await reply;
+  return rows;
+}
+
+async function scorePuzzles(entries: PuzzleEntry[]): Promise<ScoredPuzzle[]> {
   const records: ScoredPuzzle[] = [];
   const started = Date.now();
-  console.log(`Scoring ${puzzles.size} unique puzzles.`);
-  const workers = Array.from({ length: 6 }, () => new Worker(join(__dirname, "difficultyCalibrationWorker.ts")));
-  const entries = [...puzzles];
+  console.log(`Scoring ${entries.length} unique puzzles.`);
+  const workers = Array.from({ length: WORKER_COUNT }, () => new Worker(join(__dirname, "difficultyCalibrationWorker.ts")));
+
+  const batchSize = WORKER_COUNT * PUZZLES_PER_WORKER_BATCH;
   try {
-    for (let offset = 0; offset < entries.length; offset += workers.length * PUZZLES_PER_WORKER_BATCH) {
-      const batches = await Promise.all(workers.map((worker, index) => new Promise<ScoredPuzzle[]>((resolveBatch, reject) => {
-        const onError = (error: Error) => { worker.off("message", onMessage); reject(error); };
-        const onMessage = (rows: ScoredPuzzle[]) => { worker.off("error", onError); resolveBatch(rows); };
-        worker.once("error", onError);
-        worker.once("message", onMessage);
-        worker.postMessage(entries.slice(offset + index * PUZZLES_PER_WORKER_BATCH, offset + (index + 1) * PUZZLES_PER_WORKER_BATCH));
-      })));
+    for (let offset = 0; offset < entries.length; offset += batchSize) {
+      const batches = await Promise.all(workers.map((worker, index) => {
+        const start = offset + index * PUZZLES_PER_WORKER_BATCH;
+        return scoreBatch(worker, entries.slice(start, start + PUZZLES_PER_WORKER_BATCH));
+      }));
       records.push(...batches.flat());
-      console.log(`${records.length}/${puzzles.size}; ${((Date.now() - started) / 1000).toFixed(1)}s this run`);
+      console.log(`${records.length}/${entries.length}; ${((Date.now() - started) / 1000).toFixed(1)}s this run`);
     }
   } finally {
     // Bun 1.2 can leave termination promises pending for idle workers.
     // No work remains here; request termination and write the report synchronously.
     for (const worker of workers) void worker.terminate();
   }
-  const scores = records.map((row) => JSON.stringify(row)).join("\n");
-  writeFileSync(join(output, "scores.jsonl"), scores + "\n");
-  const successes = records.filter((row): row is ScoredPuzzle & { score: number } => "score" in row);
-  const failures = records.filter((row) => "error" in row);
-  writeFileSync(join(output, "failures.json"), JSON.stringify(failures, null, 2) + "\n");
-  if (failures.some((row) => "error" in row && row.error === "SCORING_ERROR")) {
-    throw new Error("Unexplained scoring failures; inspect failures.json before calibrating.");
-  }
-  const thresholds = deriveThresholds(successes.map((row) => row.score));
-  const generatedThresholds = [
+  return records;
+}
+
+function generateThresholdsFile(thresholds: number[]): string {
+  return [
     "// Generated by Clearinghouse/calibration/calibrateGameDifficulty.ts.",
     "// Inclusive lower bounds for amateur through grandmaster.",
     "export const GAME_DIFFICULTY_THRESHOLDS = [",
@@ -78,33 +96,70 @@ async function main(): Promise<void> {
     "] as const;",
     "",
   ].join("\n");
-  writeFileSync(join(output, "gameDifficultyThresholds.ts"), generatedThresholds);
-  const labelIndex = (score: number) => {
-    const index = thresholds.findIndex((threshold) => score < threshold);
-    return index < 0 ? 8 : index;
-  };
-  const ordered = [...successes].sort((a, b) => a.score - b.score || (a.puzzle < b.puzzle ? -1 : a.puzzle > b.puzzle ? 1 : 0));
-  const quantiles = Object.fromEntries([0, .01, .1, .25, .5, .75, .9, .99, 1]
-    .map((q) => [String(q), ordered[Math.floor(q * (ordered.length - 1))].score]));
-  const labels = SUDOKU_GAME_DIFFICULTIES.map((label, index) => {
-    const rows = successes.filter((row) => labelIndex(row.score) === index);
-    return { label, lowerInclusive: index ? thresholds[index - 1] : null,
-      upperExclusive: index < 8 ? thresholds[index] : null, count: rows.length,
-      percent: 100 * rows.length / successes.length,
-      sources: Object.fromEntries(inputs.map(({ name }) => [name, rows.filter((row) => row.sources.includes(name)).length])),
-    };
-  });
-  const boundaries = thresholds.map((threshold) => {
-    const index = ordered.findIndex((row) => row.score === threshold);
-    return { threshold, below: ordered[index - 1], at: ordered[index] };
-  });
-  const summary = { context, scored: successes.length, failed: failures.length,
-    failureCounts: Object.fromEntries([...new Set(failures.map((row) => "error" in row ? row.error : ""))]
-      .map((code) => [code, failures.filter((row) => "error" in row && row.error === code).length])),
-    thresholds, quantiles, labels, boundaries };
-  writeFileSync(join(output, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  console.log(JSON.stringify({ scored: successes.length, failed: failures.length, thresholds, labels }, null, 2));
-
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+function writeResults(records: ScoredPuzzle[], context: ReturnType<typeof buildCalibrationContext>) {
+  mkdirSync(output, { recursive: true });
+  const scores = records.map((row) => JSON.stringify(row)).join("\n");
+  writeFileSync(join(output, "scores.jsonl"), scores + "\n");
+  const successes = records.filter((row): row is ScoredPuzzle & { score: number } => "score" in row);
+  const failures = records.filter((row) => "error" in row);
+  writeFileSync(join(output, "failures.json"), JSON.stringify(failures, null, 2) + "\n");
+  const failureCounts: Record<string, number> = {};
+  for (const failure of failures) {
+    failureCounts[failure.error] = (failureCounts[failure.error] ?? 0) + 1;
+  }
+  if (failureCounts.SCORING_ERROR) {
+    throw new Error("Unexplained scoring failures; inspect failures.json before calibrating.");
+  }
+
+  const summary = buildSummary(successes, context, failureCounts, failures.length);
+  const { scored, failed, thresholds, labels } = summary;
+  writeFileSync(join(output, "gameDifficultyThresholds.ts"), generateThresholdsFile(thresholds));
+  writeFileSync(join(output, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  console.log(JSON.stringify({ scored, failed, thresholds, labels }, null, 2));
+}
+
+function buildSummary(
+  successes: (ScoredPuzzle & { score: number })[],
+  context: ReturnType<typeof buildCalibrationContext>,
+  failureCounts: Record<string, number>,
+  failed: number,
+) {
+  const thresholds = deriveThresholds(successes.map((row) => row.score));
+  // Stable sorting preserves puzzle order within each score.
+  const ordered = [...successes].sort((a, b) => a.score - b.score);
+  const quantiles: Record<string, number> = {};
+  for (const q of [0, 0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1]) {
+    quantiles[q] = ordered[Math.floor(q * (ordered.length - 1))].score;
+  }
+
+  const cuts = thresholds.map((threshold) => ordered.findIndex((row) => row.score === threshold));
+  const boundaries = thresholds.map((threshold, band) => {
+    const index = cuts[band];
+    return { threshold, below: ordered[index - 1], at: ordered[index] };
+  });
+  const offsets = [0, ...cuts, ordered.length];
+  const labels = SUDOKU_GAME_DIFFICULTIES.map((label, index) => {
+    const rows = ordered.slice(offsets[index], offsets[index + 1]);
+
+    const sources: Record<string, number> = {};
+    for (const { name } of context.inputs) {
+      sources[name] = rows.filter((row) => row.sources.includes(name)).length;
+    }
+    return {
+      label,
+      lowerInclusive: thresholds[index - 1] ?? null,
+      upperExclusive: thresholds[index] ?? null,
+      count: rows.length,
+      percent: 100 * rows.length / successes.length,
+      sources,
+    };
+  });
+  return { context, scored: successes.length, failed, failureCounts, thresholds, quantiles, labels, boundaries };
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
