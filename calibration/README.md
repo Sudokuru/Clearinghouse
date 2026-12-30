@@ -2,7 +2,7 @@
 
 The calibration command scores the Clearinghouse puzzle corpus with the default V4 scorer and derives nine approximately equal population bands. Each unique puzzle is counted once, and tied scores stay in the same band.
 
-The checked-in JSON records the thresholds, population counts, quantiles, example puzzles, and run provenance. [Calibration results](game-difficulty-calibration.json)
+After calibration, open `game-difficulty-results/summary.json` from the Clearinghouse root to review the results, package revision, and input hashes.
 
 ## Reproduce or resume
 
@@ -21,4 +21,4 @@ The script writes to the ignored `game-difficulty-results/` directory in Clearin
 
 Re-run the same command to resume a completed ordered prefix or regenerate the summary. Input hashes, source hashes, calibration-helper hash, and base revision must match; otherwise move the existing results directory aside so the script can create a new one. One process may write to a given output directory at a time. A partially written final JSONL line is rejected explicitly: remove only that incomplete final line before resuming. Unexpected scoring errors block calibration; validation errors are listed separately and must be reviewed before freezing thresholds. The full score artifact is generated locally rather than checked in.
 
-When deliberately recalibrating, run the complete corpus, investigate every failure, inspect distribution changes, and copy the generated `gameDifficultyThresholds.ts` to `../package/V4/`. Update the checked-in JSON summary. Review and commit the generated module in the package so standalone builds can use it. Legacy Clearinghouse ranges, ingestion, Redis, exports, and drill workflows remain on their existing score scale.
+When deliberately recalibrating, run the complete corpus, investigate every failure, inspect distribution changes, and copy the generated `gameDifficultyThresholds.ts` to `../package/V4/`. Review and commit the generated module in the package so standalone builds can use it. Legacy Clearinghouse ranges, ingestion, Redis, exports, and drill workflows remain on their existing score scale.

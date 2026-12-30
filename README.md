@@ -157,7 +157,7 @@ Calibration requires Bun, Git, and a local Sudokuru checkout containing the V4 s
 git clone https://github.com/Sudokuru/Sudokuru.git ../package
 ```
 
-If you already have the sibling checkout, reuse it. To reproduce the recorded run, use the package revision listed in the [calibration summary](calibration/game-difficulty-calibration.json). The runner imports TypeScript directly from `../package/V4/`, so calibration requires no package build or dependency installation.
+If you already have the sibling checkout, reuse it. The runner imports TypeScript directly from `../package/V4/`, so calibration requires no package build or dependency installation.
 
 From Clearinghouse, run:
 
@@ -165,6 +165,6 @@ From Clearinghouse, run:
 bun calibration/calibrateGameDifficulty.ts
 ```
 
-The command writes scores, a summary, and the generated thresholds to `game-difficulty-results/`. See the [calibration instructions](calibration/README.md) for resuming a run and updating the package thresholds.
+The command writes scores and generated thresholds to `game-difficulty-results/`. The local `game-difficulty-results/summary.json` records the results and the package revision used for the run. See the [calibration instructions](calibration/README.md) for resuming a run and updating the package thresholds.
 
 The sibling checkout is temporary. Once Sudokuru V4.0 is published and Clearinghouse is updated to use it, calibration can import the scorer from the published dependency.
