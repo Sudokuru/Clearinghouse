@@ -146,7 +146,24 @@ Notes:
 - [ ] consider using testcontainers to simplify testing setup and to isolate test redis from script redis. Bun / testcontainers compatibility is currently broken here: https://github.com/oven-sh/bun/discussions/21953
 - [ ] install prettier or alternative so we don't battle between windows and linux line endings.
 - [ ] Fully integrate Sudokuru V4 once puzzle and drill generation are ready. Migrate ingestion and Redis workers to V4, regenerate stored puzzle and drill data, and use the calibrated V4 labels in reports and exports.
+  - [ ] Keep only the Clearinghouse Git commit SHA in calibration output. Reject calibration runs if the Clearinghouse working tree has uncommitted changes or if installed dependencies, including Sudokuru, do not match `package.json`.
 
 ## V4 difficulty calibration
 
-Run `bun calibration/calibrateGameDifficulty.ts` to score the corpus and generate the V4 package thresholds. See the [calibration report and instructions](calibration/README.md).
+Calibration requires Bun, Git, and a local Sudokuru checkout containing the V4 scorer. From the Clearinghouse checkout, clone Sudokuru into a sibling directory named `package` and check out the branch or commit containing the V4 scorer you want to run.
+
+```sh
+git clone https://github.com/Sudokuru/Sudokuru.git ../package
+```
+
+If you already have the sibling checkout, reuse it. To reproduce the recorded run, use the package revision listed in the [calibration summary](calibration/game-difficulty-calibration.json). The runner imports TypeScript directly from `../package/V4/`, so calibration requires no package build or dependency installation.
+
+From Clearinghouse, run:
+
+```sh
+bun calibration/calibrateGameDifficulty.ts
+```
+
+The command writes scores, a summary, and the generated thresholds to `game-difficulty-results/`. See the [calibration instructions](calibration/README.md) for resuming a run and updating the package thresholds.
+
+The sibling checkout is temporary. Once Sudokuru V4.0 is published and Clearinghouse is updated to use it, calibration can import the scorer from the published dependency.
