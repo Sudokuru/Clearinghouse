@@ -67,7 +67,7 @@ export function readCheckpoint(text: string, context: unknown, puzzles: Map<stri
   const lines = text.split("\n");
   if (lines.pop() !== "") throw new Error("Incomplete checkpoint line; restore the last complete line before resuming.");
   if (JSON.stringify(JSON.parse(lines.shift()!)) !== JSON.stringify(context)) {
-    throw new Error("Checkpoint calibration context differs; use a new output directory.");
+    throw new Error("Checkpoint calibration context differs. Move game-difficulty-results aside and rerun calibration.");
   }
   const entries = [...puzzles];
   return lines.map((line, index) => {
