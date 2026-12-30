@@ -146,6 +146,7 @@ Notes:
 - [ ] consider using testcontainers to simplify testing setup and to isolate test redis from script redis. Bun / testcontainers compatibility is currently broken here: https://github.com/oven-sh/bun/discussions/21953
 - [ ] install prettier or alternative so we don't battle between windows and linux line endings.
 - [ ] Fully integrate Sudokuru V4 once puzzle and drill generation are ready. Migrate ingestion and Redis workers to V4, regenerate stored puzzle and drill data, and use the calibrated V4 labels in reports and exports.
+  - [ ] Switch calibration to the published V4 dependency and remove the sibling checkout from local setup and CI, including the custom checkout paths and working directory in `.github/workflows/pr-tests.yml`.
   - [ ] Keep only the Clearinghouse Git commit SHA in calibration output. Reject calibration runs if the Clearinghouse working tree has uncommitted changes or if installed dependencies, including Sudokuru, do not match `package.json`.
 
 ## V4 difficulty calibration
