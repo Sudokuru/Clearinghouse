@@ -9,9 +9,22 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Clearinghouse
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out Clearinghouse
+        uses: actions/checkout@v4
+        with:
+          path: Clearinghouse
+
+      - name: Check out the V4 scorer for calibration tests
+        uses: actions/checkout@v4
+        with:
+          repository: Sudokuru/Sudokuru
+          ref: 61961299802f23aac7ea7adf09cab0b83cf45f8d
+          path: package
 
       - name: Install Bun
         uses: oven-sh/setup-bun@v1
