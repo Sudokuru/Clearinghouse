@@ -1,6 +1,6 @@
 // bun calibration/calibrateGameDifficulty.ts
 // Run one instance at a time.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
@@ -101,6 +101,9 @@ function generateThresholdsFile(thresholds: number[]): string {
 function writeResults(records: ScoredPuzzle[], context: ReturnType<typeof buildCalibrationContext>) {
   mkdirSync(output, { recursive: true });
   const scores = records.map((row) => JSON.stringify(row)).join("\n");
+  // A failed calibration must not leave old labels beside new scores.
+  rmSync(join(output, "gameDifficultyThresholds.ts"), { force: true });
+  rmSync(join(output, "summary.json"), { force: true });
   writeFileSync(join(output, "scores.jsonl"), scores + "\n");
   const successes = records.filter((row): row is ScoredPuzzle & { score: number } => "score" in row);
   const failures = records.filter((row) => "error" in row);
